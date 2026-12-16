@@ -37,3 +37,10 @@ NYSDOT Region 10 · Asphalt Pavement Resurfacing, NY 111 & NY 27A · Towns of Ba
 - The plan tables are scanned images. They were read by OCR, cell by cell, and spot-checked against the sheets; merged cells were read by eye. **The signed plans and amendments govern.**
 - Drainage positions are computed from station/offset on the ALT-01..03 alignment (NAD83 NY-LI ft). Loc 3 ramp positions use station + corner, because the CRT coordinates there are truncated to whole seconds. Expect ±5–25 ft (GNN-01 n.32: the centerline is approximate). Get close with the pin, then confirm on the GNP/CRP sheet.
 - Pay quantities: use the proposal as amended (A1/A2). See `SUMMARY.md §0` and the workbook's *Amendments* and *Plan Issues* tabs.
+
+## Labelled photos
+Tap **📷 Photo** (bottom left, on every screen) or **Take photo of this item** inside an item.
+After the picture, the app lists what is nearest to you (by GPS): DS drainage structures, ramps, MH manholes, UH utility holes, signals, other utilities, or **Work zone (WZTC)** / **General**.
+Pick one and the photo is saved with a label burned into the bottom of the picture: item, location, station/offset, the direction the camera faced (phone compass), how far and which side you stood from the item, date/time and GPS.
+Photos stay on the phone. Use the **Photos** tab to save or share them (they are not in the .json backup).
+On iPhone, allow Location and Motion & Orientation when asked; without the compass the label says "Direction: n/a".
