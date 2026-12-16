@@ -68,6 +68,13 @@ textarea{min-height:80px;font-family:inherit}
 .fab{position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:1500;background:var(--navy);color:#fff;border:0;border-radius:24px;padding:12px 16px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 .hide{display:none!important}
 a{color:var(--blue)}
+#printArea{display:none}
+body.printing>*:not(#printArea){display:none!important}
+body.printing #printArea{display:block;background:#fff;padding:0 10px 30px;font-size:11px}
+#printArea h1{font-size:18px;margin:10px 0 2px}#printArea h2{font-size:14px;margin:14px 0 4px;color:#1f3864}
+#printArea table{width:100%;border-collapse:collapse;margin-bottom:8px}#printArea th,#printArea td{border:1px solid #999;padding:3px 4px;text-align:left;vertical-align:top}
+#printArea th{background:#1f3864;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}#printArea table.sm{font-size:9.5px}
+@media print{@page{size:landscape;margin:10mm}.noprint{display:none!important}#printArea tr{page-break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -199,6 +206,7 @@ function list(arr, name){
     <select id="floc">${opts(locs, F.loc, 'All locations')}</select>
     <select id="fcat">${opts(cats, F.cat, 'All categories')}</select>
     <select id="fst"><option value="">All statuses</option>${STAT.map(s=>`<option value="${s[0]}" ${F.st===s[0]?'selected':''}>${s[1]}</option>`).join('')}</select></div>`;
+  if (name==='ramps') h += `<div class="bar"><button class="btn pri" id="rexp">Export ramps (Excel / PDF)</button><button class="btn" id="rtypes">Ramp type drawings</button></div>`;
   if (name==='drain') h += `<div class="warn"><b>Extra drainage structures / repairs after the condition survey:</b> ${esc(P.drain_extra_note)}<div style="margin-top:6px"><button class="btn pri" id="addBtn">+ Add structure (EIC ordered)</button></div></div>`;
   if (name==='utils') h += `<div class="warn">Gas valves are adjusted by <b>National Grid</b> (shown here, not paid to the contractor). Utility manholes by <b>Verizon</b> are not tabulated in the plans — add them as found. SCDPW manholes, water valves and signs are <b>contractor work paid by NYSDOT</b>.<div style="margin-top:6px"><button class="btn pri" id="addBtn">+ Add utility found in field</button></div></div>`;
   h += `<div class="count">${a.length} of ${arr.length} shown${here?' · sorted by distance from you':''}${here?` · <a href="#" id="clrnear">clear</a>`:''}</div>`;
@@ -214,6 +222,8 @@ function list(arr, name){
   document.getElementById('fcat').onchange = e => { F.cat = e.target.value; re(); };
   document.getElementById('fst').onchange = e => { F.st = e.target.value; re(); };
   const ab = document.getElementById('addBtn'); if (ab) ab.onclick = () => addItem(name==='drain' ? 'D' : 'U');
+  const rx = document.getElementById('rexp'); if (rx) rx.onclick = rampExportDialog;
+  const rt = document.getElementById('rtypes'); if (rt) rt.onclick = () => typePicker('', '', t => tImg(t) && showBig(tImg(t), 'Type ' + t + ' · ' + payOf(t)));
   const cl = document.getElementById('clrnear'); if (cl) cl.onclick = ev => { ev.preventDefault(); here = null; re(); };
   main.querySelectorAll('.card').forEach(c => c.onclick = () => openItem(BYKEY[c.dataset.k]));
 }
@@ -291,12 +301,13 @@ function openItem(x){
     const AI = [['604.07200110','New frame (EA)'],['604.07210110','Reset frame (EA)'],['604.07240110','Rebuild top (EA)'],['604.07290010','Repair walls (SF)'],['655.0706','Frame CU3 + G3 (EA)'],['655.07030010','Frame F3 no box (EA)'],['655.0703','Frame CM3 + G3 (EA)'],['655.1201','MH frame & grate (EA)'],['621.03','Clean pipe (LF)']];
     h += `<div class="sec"><b>Work added after survey (EIC ordered)</b><p class="note">Only for work beyond the plan table, ordered by the EIC after the GNN-01 n.25 condition survey.</p><div class="f">${AI.map(([i,l])=>`<div><label>${i} ${l}</label><input inputmode="decimal" data-ad="${i}" value="${esc(ad[i]||'')}"></div>`).join('')}
     <div><label>EIC order / reference</label><input data-ad="order" value="${esc(ad.order||'')}"></div><div><label>Date ordered</label><input type="date" data-ad="date" value="${esc(ad.date||'')}"></div></div></div>`; }
+  if (x.k==='R') h += `<div class="sec" id="rtype"></div>`;
   h += `<div class="sec" id="iph"><b>Photos</b></div>`;
   h += `<div class="sec"><b>Inspector notes</b><textarea id="nt" placeholder="Field notes, photo #s, EIC direction, deficiencies…">${esc(r.nt||'')}</textarea>
     <p class="note">${r.u ? 'Last saved '+new Date(r.u).toLocaleString() : 'Not yet edited'} · saves automatically on this device</p></div>`;
   panel.innerHTML = h; sheet.classList.add('on'); panel.scrollTop = 0;
   document.getElementById('xclose').onclick = closeItem;
-  itemPhotos(x);
+  itemPhotos(x); if (x.k==='R') rampTypeBox(x);
   panel.querySelectorAll('.stbtns button').forEach(b => b.onclick = () => {
     const ns = b.dataset.s, patch = {s: ns};
     if (ns==='C' && !document.getElementById('d2').value) { patch.d2 = today(); document.getElementById('d2').value = patch.d2; }
@@ -362,12 +373,14 @@ function dataView(){
   main.innerHTML = `<h2>Backup &amp; share</h2><div class="iss">
    <p>Your entries (${n} items edited) are saved <b>on this device, in this browser</b>. Export regularly. Photos are kept separately: save or share them from the <b>Photos</b> tab. A backup file can be imported on another phone or computer.</p>
    <div class="bar"><button class="btn pri" id="ej">Export backup (.json)</button><button class="btn" id="ec">Export to Excel (.csv)</button></div>
+   <div class="bar"><button class="btn" id="erx">Export curb ramps (Excel / PDF)</button></div>
    <div class="bar"><label class="btn">Import backup… <input type="file" id="ij" accept=".json,application/json" style="display:none"></label></div>
    <p class="note">Importing merges entries. For each item, the most recently saved version wins.</p></div>
    <h2>About the data</h2><div class="iss note">Source: contract plans D265818 (Vols 1-6). Drainage from MST-14 to MST-38, ramps from CRT-02 to CRT-31, signals from TSP-01 to TSP-39, utilities and signs from MST-12, MST-13 and MST-13A. The tables were read by OCR and spot-checked against the sheets. Positions are computed from plan station/offset on the ALT-01 to ALT-03 alignment (NAD83 NY Long Island ft) and are approximate (GNN-01 n.32). The plans govern.</div>
    <div class="bar"><button class="btn" id="wipe" style="color:#d64545">Clear all my entries on this device…</button></div>`;
   document.getElementById('ej').onclick = () => dl(`D265818_tracker_backup_${today()}.json`, JSON.stringify({contract:'D265818', exported:new Date().toISOString(), data:S}), 'application/json');
   document.getElementById('ec').onclick = () => dl(`D265818_tracker_${today()}.csv`, csv(), 'text/csv');
+  document.getElementById('erx').onclick = rampExportDialog;
   document.getElementById('ij').onchange = e => { const f = e.target.files[0]; if (!f) return; const rd = new FileReader();
     rd.onload = () => { try { const o = JSON.parse(rd.result); const d = o.data || o; let k = 0;
       if (Array.isArray(d.__added)) { const have = new Set((S.__added||[]).map(a=>a.key)); S.__added = (S.__added||[]).concat(d.__added.filter(a=>!have.has(a.key))); }
@@ -446,7 +459,7 @@ function stamp(img, lines, full){
 // ---- what a photo can be labelled as ----
 function ptype(x){ if (x.k==='D') return 'DS'; if (x.k==='R') return 'Ramp'; if (x.k==='S') return 'Signal';
   if (/SANITARY MANHOLE/.test(x.kind)) return 'MH'; if (/UTILITY HOLE|VERIZON/.test(x.kind)) return 'UH'; return 'Other'; }
-function plabel(x){ if (x.k==='R') return `Ramp ${x.id} (${x.cor} corner)`; if (x.k==='S') return `Signal ${x.id} – ${x.name}`; if (x.k==='D') return `${lab(x)} – ${x.cat}`; return x.no ? `${x.no} – ${x.kind}` : `${x.kind} ${x.id}`; }
+function plabel(x){ if (x.k==='R') { const ft = finalType(x); return `Ramp ${x.id} (${x.cor} corner) · Plan type ${x.type}${ft !== x.type ? ' · Approved type ' + ft : ''}`; } if (x.k==='S') return `Signal ${x.id} – ${x.name}`; if (x.k==='D') return `${lab(x)} – ${x.cat}`; return x.no ? `${x.no} – ${x.kind}` : `${x.kind} ${x.id}`; }
 const WZ = ['Lane closure setup','Advance warning signs','Flagging / alternating one-way','Arrow board / VMS','Drums / channelizing devices','Night lighting','Shift / detour','Deficiency found','Other'];
 const nowStr = d => { const z = n => String(n).padStart(2,'0'); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
 const mkIn = cap => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; if (cap) i.setAttribute('capture','environment'); else i.multiple = true; i.style.display = 'none'; document.body.appendChild(i); return i; };
@@ -536,6 +549,7 @@ async function choose(shots){
       saved.push(rec0);
     }
     if (x && saved.length) setRec(x, {ph: (rec(x).ph||0) + saved.length});
+    if (saved.length && x && x.k === 'R') { rampPhotoCheck(x, URL.createObjectURL(saved[0].blob)); return; }
     if (saved.length) done(saved);
   };
   const done = (L) => {
@@ -649,6 +663,154 @@ async function itemPhotos(x){
   const ie = document.getElementById('ipexp'); if (ie) ie.onclick = () => exportPhotos(l, lab(x).replace(/\s+/g,'_'), 'zip');
 }
 document.getElementById('camBtn').onclick = () => takePhoto();
+
+// ================= RAMP TYPES: spec vs field vs approved change; exports =================
+const RTYPES = ['1','1A','1B','1C','1D','1E','1F','2','2A','3','3A','3B','4','5','5A','5B','6','7','7A','8','8A','9','9A','9B','9C','10','10A','10B','11','11A','11B','12','12A','12B','13','13A','As detailed'];
+const TITLES = ['Chief Inspector','Engineer-in-Charge (EIC)','Engineer','Other'];
+const REASONS = ['Site conditions - existing utility / pole / hydrant','Site conditions - grades / drainage','Right-of-way / property limit','Existing sidewalk / driveway geometry','Crosswalk / signal location','Plan error','Other (see notes)'];
+const tImg = t => (t && t !== '-' && t !== 'As detailed') ? 'types/T' + t + '.jpg' : '';
+const payOf = t => { if (!t || t === '-') return ''; if (t === 'As detailed') return '608.01050009'; const n = parseInt(t, 10); return isNaN(n) ? '' : '608.0105' + String(n).padStart(2,'0') + '09'; };
+const tc = x => rec(x).tc || {};
+const finalType = x => { const c = tc(x); return c.ch === 'Yes' && c.appr ? c.appr : x.type; };
+const tcState = x => { const c = tc(x); if (c.ch !== 'Yes') return c.obs && c.obs !== x.type ? 'Field differs – no change recorded' : (c.obs ? 'Matches plan' : ''); return (c.by && c.date && c.appr) ? 'Change approved' : 'Change pending approval'; };
+function showBig(src, cap){
+  const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:4000;background:rgba(0,0,0,.85);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px';
+  o.innerHTML = `<img src="${src}" style="max-width:100%;max-height:85vh;background:#fff;border-radius:8px"><div style="color:#fff;margin-top:8px;font-weight:700">${esc(cap||'')}</div><div style="color:#ccc;font-size:12px">Tap to close</div>`;
+  o.onclick = () => o.remove(); document.body.appendChild(o);
+}
+function typePicker(cur, plan, cb){
+  const o = document.createElement('div'); o.style.cssText = 'position:fixed;inset:0;z-index:3500;background:#fff;overflow:auto;padding:12px';
+  o.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;background:#fff;padding-bottom:6px"><h3 style="margin:0">Which ramp type is it?</h3><button class="btn" id="tpx">Cancel</button></div>
+    <p class="note">Drawings from CRD-01 to CRD-07 (Standard Sheet 608-01). Plan type is outlined in blue. Tap the one that matches what is in the field.</p>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">${RTYPES.map(t => `<div data-t="${t}" style="border:3px solid ${t===plan?'#2f6fd6':t===cur?'#2e9d5b':'#d9dee5'};border-radius:10px;padding:4px;cursor:pointer;text-align:center">${tImg(t) ? `<img src="${tImg(t)}" loading="lazy" style="width:100%;height:120px;object-fit:contain">` : '<div style="height:120px;display:flex;align-items:center;justify-content:center" class="note">As shown in details</div>'}<b>Type ${t}</b>${t===plan?'<div class="note">plan</div>':''}</div>`).join('')}</div>`;
+  document.body.appendChild(o);
+  o.querySelector('#tpx').onclick = () => o.remove();
+  o.querySelectorAll('[data-t]').forEach(d => d.onclick = () => { o.remove(); cb(d.dataset.t); });
+}
+function rampTypeBox(x){
+  const box = document.getElementById('rtype'); if (!box) return;
+  const c = tc(x), plan = x.type, setTC = patch => { setRec(x, {tc: Object.assign({}, tc(x), patch)}); rampTypeBox(x); };
+  const sel = (id, vals, cur, blank) => `<select id="${id}">${blank ? '<option value=""></option>' : ''}${vals.map(v=>`<option ${v===cur?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+  const st = tcState(x);
+  let h = `<b>Ramp type</b> ${st ? `<span class="pill" style="background:${/pending|differs/.test(st)?'#ef7d22':/approved/.test(st)?'#8e44ad':'#2e9d5b'}">${esc(st)}</span>` : ''}
+    <div style="display:flex;gap:10px;margin-top:6px;align-items:flex-start">
+      ${tImg(plan) ? `<img id="rtimg" src="${tImg(plan)}" style="width:130px;height:110px;object-fit:contain;border:1px solid var(--line);border-radius:8px;background:#fff">` : ''}
+      <div class="kv" style="margin:0;grid-template-columns:110px 1fr">
+        <b>Plan type (spec)</b><span><b>${esc(plan)}</b> · ${esc(payOf(plan))}</span>
+        <b>Field observed</b><span>${esc(c.obs || '—')}</span>
+        <b>Type for payment</b><span><b>${esc(finalType(x))}</b> · ${esc(payOf(finalType(x)))}</span>
+      </div></div>
+    <div class="bar" style="margin-top:6px"><button class="btn" id="rtok">✓ Matches plan</button><button class="btn" id="rtpick">Pick type seen in field…</button><button class="btn" id="rtcam">📷 Photo + check type</button></div>
+    <div class="f" style="margin-top:6px"><div><label>Type changed (approved)?</label>${sel('tc_ch', ['No','Yes'], c.ch || 'No')}</div></div>`;
+  if (c.ch === 'Yes') h += `<div class="iss" style="margin-top:8px"><b>Type change approval</b> <span class="note">(can be filled in later)</span>
+    <div class="f" style="margin-top:6px">
+      <div><label>Original type (plan)</label>${sel('tc_orig', RTYPES, c.orig || plan)}</div>
+      <div><label>Approved type</label>${sel('tc_appr', RTYPES, c.appr || '', true)}</div>
+      <div style="grid-column:1/-1"><label>Reason for change</label>${sel('tc_rs', REASONS, c.rs || '', true)}</div>
+      <div style="grid-column:1/-1"><label>Reason details (site conditions)</label><textarea id="tc_rd" style="min-height:60px">${esc(c.rd || '')}</textarea></div>
+      <div><label>Approved by (name)</label><input id="tc_by" value="${esc(c.by || '')}"></div>
+      <div><label>Title</label>${sel('tc_ti', TITLES, c.ti || '', true)}</div>
+      <div><label>Date approved</label><input type="date" id="tc_date" value="${esc(c.date || '')}"></div>
+      <div><label>Approval ref (memo / RFI / field order)</label><input id="tc_ref" value="${esc(c.ref || '')}"></div>
+    </div>${c.appr ? `<p class="note">Approved type pay item: <b>${esc(payOf(c.appr))}</b>${payOf(c.appr) !== payOf(plan) ? ' — different pay item from the plan (' + esc(payOf(plan)) + ')' : ' — same pay item as the plan'}</p>` : ''}</div>`;
+  box.innerHTML = h;
+  const im = document.getElementById('rtimg'); if (im) im.onclick = () => showBig(im.src, 'Plan type ' + plan + ' (CRD sheets)');
+  document.getElementById('rtok').onclick = () => setTC({obs: plan, chk: 'match'});
+  document.getElementById('rtpick').onclick = () => typePicker(c.obs, plan, t => { const p = {obs: t, chk: t === plan ? 'match' : 'diff'}; if (t !== plan) Object.assign(p, {ch: 'Yes', orig: c.orig || plan, appr: c.appr || t}); setTC(p); });
+  document.getElementById('rtcam').onclick = () => takePhoto(x);
+  document.getElementById('tc_ch').onchange = e => setTC(e.target.value === 'Yes' ? {ch: 'Yes', orig: c.orig || plan, appr: c.appr || (c.obs && c.obs !== plan ? c.obs : '')} : {ch: 'No'});
+  [['tc_orig','orig'],['tc_appr','appr'],['tc_rs','rs'],['tc_ti','ti'],['tc_date','date']].forEach(([id,k]) => { const e = document.getElementById(id); if (e) e.onchange = () => setTC({[k]: e.value}); });
+  [['tc_rd','rd'],['tc_by','by'],['tc_ref','ref']].forEach(([id,k]) => { const e = document.getElementById(id); if (e) e.onchange = () => setTC({[k]: e.value}); });
+}
+// after a ramp photo: compare the photo with the plan type drawing
+function rampPhotoCheck(x, photoUrl){
+  const plan = x.type, c = tc(x);
+  panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>Ramp ${esc(x.id)} – check the type</h3><button class="btn" id="rcx">Later</button></div>
+    <p class="note">Compare your photo with the plan type drawing. The app cannot read the type from the picture by itself — you confirm it.</p>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><div><div class="note">Your photo</div><img src="${photoUrl}" style="width:100%;border-radius:8px"></div>
+    <div><div class="note">Plan type <b>${esc(plan)}</b> (${esc(payOf(plan))})</div>${tImg(plan) ? `<img id="rcp" src="${tImg(plan)}" style="width:100%;border:1px solid var(--line);border-radius:8px;background:#fff">` : '<p class="note">No drawing for this type.</p>'}</div></div>
+    <div class="bar" style="margin-top:10px"><button class="btn pri" id="rcm">✓ Matches type ${esc(plan)}</button><button class="btn" id="rcd" style="color:#d64545">✗ Different – pick the type</button></div>
+    ${c.obs ? `<p class="note">Previously recorded in field: type ${esc(c.obs)}</p>` : ''}`;
+  const rp = document.getElementById('rcp'); if (rp) rp.onclick = () => showBig(rp.src, 'Plan type ' + plan);
+  document.getElementById('rcx').onclick = () => openItem(x);
+  document.getElementById('rcm').onclick = () => { setRec(x, {tc: Object.assign({}, tc(x), {obs: plan, chk: 'match'})}); openItem(x); };
+  document.getElementById('rcd').onclick = () => typePicker(c.obs, plan, t => {
+    const p = {obs: t, chk: t === plan ? 'match' : 'diff'}; if (t !== plan) Object.assign(p, {ch: 'Yes', orig: tc(x).orig || plan, appr: tc(x).appr || t});
+    setRec(x, {tc: Object.assign({}, tc(x), p)}); openItem(x);
+    setTimeout(() => { const b = document.getElementById('rtype'); if (b) b.scrollIntoView({behavior:'smooth'}); }, 300); });
+}
+// ---------- ramp export: Excel (.xlsx) and PDF (print) ----------
+function rampRows(scope){
+  let a = P.ramps.slice();
+  if (scope === 'work') a = a.filter(x => /REPLACE|DWS/.test(x.cat));
+  if (scope === 'chg') a = a.filter(x => tc(x).ch === 'Yes' || (tc(x).obs && tc(x).obs !== x.type));
+  return a.sort((p,q) => p.loc - q.loc || staNum(p.sta) - staNum(q.sta));
+}
+const RCOLS = ['Ramp ID','Location','Intersection / roadway','Station','Corner','Facing','Plan category','Plan type (spec)','Plan pay item','Field type observed','Type check','Type changed?','Original type','Approved type','Approved pay item','Reason','Reason details','Approved by','Title','Date approved','Approval ref','Type for payment','Pay item for payment','RT / LF option','DWS option','Back treatment','NSF','Plan note','Status','Date inspected','Date completed','Checklist','Running slope %','Cross slope %','Landing slope %','Landing size','Gutter slope %','Width ft','Photos','Inspector notes','CRT sheet','CRP sheet(s)','Latitude','Longitude'];
+function rampRow(x){ const r = rec(x), c = tc(x), cl = chkFor(x), n = Object.values(r.chk||{}).filter(Boolean).length;
+  return [x.id, locName(x.loc), x.rd, x.sta, x.cor, x.fac, x.cat, x.type, payOf(x.type), c.obs||'', c.obs ? (c.obs===x.type?'Matches plan':'Different') : '', c.ch==='Yes'?'Yes':'No', c.ch==='Yes'?(c.orig||x.type):'', c.ch==='Yes'?(c.appr||''):'', c.ch==='Yes'?payOf(c.appr):'', c.ch==='Yes'?(c.rs||''):'', c.ch==='Yes'?(c.rd||''):'', c.ch==='Yes'?(c.by||''):'', c.ch==='Yes'?(c.ti||''):'', c.ch==='Yes'?(c.date||''):'', c.ch==='Yes'?(c.ref||''):'', finalType(x), payOf(finalType(x)), x.rt+' / '+x.lf, x.dws, x.back, x.nsf, x.note, STAT.find(z=>z[0]===st(x))[1], r.d1||'', r.d2||'', n+'/'+cl.length, r.m_rs||'', r.m_cs||'', r.m_ls||'', r.m_lz||'', r.m_gs||'', r.m_w||'', r.ph||0, r.nt||'', x.tsh, x.psh, x.lat, x.lon]; }
+function paySummary(rows){
+  const m = {};
+  rows.filter(x => /REPLACE|DWS/.test(x.cat)).forEach(x => { const a = payOf(x.type), b = payOf(finalType(x));
+    if (a) (m[a] = m[a] || {plan:0, fin:0, done:0}).plan++; if (b) { (m[b] = m[b] || {plan:0, fin:0, done:0}).fin++; if (st(x)==='C') m[b].done++; } });
+  const CRT = {'608.01050009':1,'608.01050109':192,'608.01050209':85,'608.01050309':31,'608.01050409':15,'608.01050509':8,'608.01050609':11,'608.01050709':23,'608.01050809':2,'608.01050909':191,'608.01051009':69,'608.01051109':21,'608.01051209':5,'608.01051309':9};
+  Object.keys(CRT).forEach(k => m[k] = m[k] || {plan:0, fin:0, done:0});
+  return Object.keys(m).sort().map(k => [k, k==='608.01050009' ? 'As shown in details' : 'Type ' + parseInt(k.slice(8,10),10), CRT[k]||0, m[k].plan, m[k].fin, m[k].fin - m[k].plan, m[k].done]);
+}
+const xesc = v => String(v==null?'':v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'');
+const colL = n => { let s = ''; n++; while (n) { const m = (n-1)%26; s = String.fromCharCode(65+m) + s; n = Math.floor((n-1)/26); } return s; };
+function xlsxBlob(sheets){
+  const enc = new TextEncoder(), E = (path, str) => ({path, data: enc.encode(str), date: new Date()});
+  const files = [E('[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((s,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`),
+    E('_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`),
+    E('xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s,i)=>`<sheet name="${xesc(s.name)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`),
+    E('xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((s,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`),
+    E('xl/styles.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="3"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Arial"/></font><font><b/><sz val="12"/><name val="Arial"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF1F3864"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="center"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`)];
+  sheets.forEach((s, si) => {
+    const R = [], top = s.title ? 2 : 0;
+    if (s.title) R.push(`<row r="1"><c r="A1" t="inlineStr" s="3"><is><t>${xesc(s.title)}</t></is></c></row>`);
+    [s.head].concat(s.rows).forEach((row, i) => { const rn = i + 1 + top;
+      R.push(`<row r="${rn}">` + row.map((v, j) => { const ref = colL(j) + rn, sty = i === 0 ? ' s="1"' : (s.wrap && s.wrap.includes(j) ? ' s="2"' : '');
+        return (typeof v === 'number' && isFinite(v)) ? `<c r="${ref}"${sty}><v>${v}</v></c>` : (v === '' || v == null) ? '' : `<c r="${ref}" t="inlineStr"${sty}><is><t xml:space="preserve">${xesc(v)}</t></is></c>`; }).join('') + '</row>'); });
+    const hr = top + 1, last = top + 1 + s.rows.length;
+    files.push(E(`xl/worksheets/sheet${si+1}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="${hr}" topLeftCell="B${hr+1}" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>${s.head.map((h,j)=>`<col min="${j+1}" max="${j+1}" width="${(s.widths&&s.widths[j])||14}" customWidth="1"/>`).join('')}</cols><sheetData>${R.join('')}</sheetData>${s.rows.length ? `<autoFilter ref="A${hr}:${colL(s.head.length-1)}${last}"/>` : ''}</worksheet>`));
+  });
+  return new Blob([zipStore(files)], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+}
+const SCOPES = {all:'All ramps', work:'Replacement ramps only', chg:'Type changes / differences only'};
+function exportRampsXlsx(scope){
+  const rows = rampRows(scope), chg = rampRows('chg'), stamp = 'D265818 / PIN 0810.73 – Curb ramps – ' + SCOPES[scope] + ' – exported ' + nowStr(new Date());
+  const W = [9,24,34,9,8,16,22,9,13,10,12,9,9,9,13,30,34,18,18,11,18,9,13,9,7,7,6,30,13,11,11,9,8,8,8,10,8,7,7,40,10,26,11,11];
+  const sheets = [{name:'Curb Ramps', title: stamp, head: RCOLS, rows: rows.map(rampRow), widths: W, wrap:[2,15,16,27,39,41]},
+    {name:'Type Changes', title:'Ramp type changes – original vs approved, reason, who approved, date', head: RCOLS.slice(0,23), rows: chg.map(x => rampRow(x).slice(0,23)), widths: W.slice(0,23), wrap:[2,15,16]},
+    {name:'Pay by Type', title:'Replacement ramps by pay item – plan type vs type for payment (after approved changes)', head:['Pay item','Type','CRT-01A1 pay qty (A1)','Detail tables – plan type','Detail tables – after approved changes','Change','Completed'], rows: paySummary(P.ramps), widths:[16,18,14,16,18,10,12]}];
+  const b = xlsxBlob(sheets), name = `D265818_Ramps_${scope}_${today()}.xlsx`, f = new File([b], name, {type: b.type});
+  if (navigator.canShare && navigator.canShare({files:[f]}) && /iPhone|iPad|Android/i.test(navigator.userAgent)) { navigator.share({files:[f], title:name}).catch(()=>{}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 3000);
+}
+function exportRampsPdf(scope){
+  const rows = rampRows(scope), chg = rampRows('chg'), ps = paySummary(P.ramps);
+  let pr = document.getElementById('printArea'); if (!pr) { pr = document.createElement('div'); pr.id = 'printArea'; document.body.appendChild(pr); }
+  const td = v => `<td>${esc(v==null?'':v)}</td>`;
+  pr.innerHTML = `<div class="noprint" style="position:sticky;top:0;background:#fff;padding:8px;display:flex;gap:8px;border-bottom:1px solid #ccc"><button class="btn pri" id="prgo">Print / Save as PDF</button><button class="btn" id="prx">Close</button><span class="note">In the print screen choose "Save as PDF". On iPhone: in the print preview tap Share → Save to Files.</span></div>
+  <h1>D265818 / PIN 0810.73 — Curb Ramp Report</h1><div class="note">${esc(SCOPES[scope])} · ${rows.length} ramps · exported ${esc(nowStr(new Date()))}</div>
+  <h2>Pay items by ramp type (replacement ramps)</h2><table><tr><th>Pay item</th><th>Type</th><th>CRT-01A1 pay qty</th><th>Detail tables – plan type</th><th>After approved changes</th><th>Change</th><th>Completed</th></tr>${ps.map(r=>'<tr>'+r.map(td).join('')+'</tr>').join('')}</table>
+  <h2>Type changes (${chg.length})</h2>${chg.length ? `<table><tr><th>Ramp</th><th>Location</th><th>Station / corner</th><th>Plan type</th><th>Field type</th><th>Original</th><th>Approved</th><th>Reason</th><th>Approved by</th><th>Title</th><th>Date</th><th>Ref</th></tr>${chg.map(x=>{const c=tc(x);return '<tr>'+[x.id, locName(x.loc), x.sta+' '+x.cor, x.type, c.obs||'', c.ch==='Yes'?(c.orig||x.type):'', c.ch==='Yes'?(c.appr||'PENDING'):'not recorded', [c.rs,c.rd].filter(Boolean).join(' – '), c.by||'', c.ti||'', c.date||'', c.ref||''].map(td).join('')+'</tr>';}).join('')}</table>` : '<p class="note">No type changes recorded.</p>'}
+  <h2>Ramps</h2><table class="sm"><tr><th>Ramp</th><th>Loc</th><th>Intersection</th><th>Sta</th><th>Cor</th><th>Plan type</th><th>Pay type</th><th>Category</th><th>Status</th><th>Completed</th><th>Run %</th><th>Cross %</th><th>Land %</th><th>Photos</th><th>Notes</th></tr>${rows.map(x=>{const r=rec(x);return '<tr>'+[x.id, x.loc, x.rd, x.sta, x.cor, x.type, finalType(x), x.cat, STAT.find(z=>z[0]===st(x))[1], r.d2||'', r.m_rs||'', r.m_cs||'', r.m_ls||'', r.ph||'', r.nt||''].map(td).join('')+'</tr>';}).join('')}</table>`;
+  document.body.classList.add('printing');
+  document.getElementById('prgo').onclick = () => window.print();
+  document.getElementById('prx').onclick = () => { document.body.classList.remove('printing'); pr.innerHTML = ''; };
+}
+function rampExportDialog(){
+  panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>Export curb ramp info</h3><button class="btn" id="rex">Close</button></div>
+    <p class="note">Includes plan (spec) type, field type, approved type changes (original, approved, reason, who, date), status, ADA measurements, photos count and notes.</p>
+    <div class="f"><div><label>Which ramps</label><select id="rsc">${Object.entries(SCOPES).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div></div>
+    <div class="bar" style="margin-top:10px"><button class="btn pri" id="rxl">Excel (.xlsx)</button><button class="btn" id="rpdf">PDF report</button></div>`;
+  sheet.classList.add('on');
+  document.getElementById('rex').onclick = () => sheet.classList.remove('on');
+  document.getElementById('rxl').onclick = () => exportRampsXlsx(document.getElementById('rsc').value);
+  document.getElementById('rpdf').onclick = () => { const v = document.getElementById('rsc').value; sheet.classList.remove('on'); exportRampsPdf(v); };
+}
 
 render();
 if ('serviceWorker' in navigator && location.protocol === 'https:') { navigator.serviceWorker.register('sw.js').catch(()=>{}); }

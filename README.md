@@ -45,3 +45,10 @@ NYSDOT Region 10 · Asphalt Pavement Resurfacing, NY 111 & NY 27A · Towns of Ba
 - **Delete:** the × on a photo inside an item, Delete on the Photos tab, or tick several and **Delete selected**.
 - **Export:** Photos tab → **Download ZIP file** (or **Save to a folder…** on a computer in Chrome/Edge). Photos are exported at full resolution with the label, high-quality JPEG, sorted into `D265818_Photos/<date>/<DS | Ramps | MH | UH | WZTC …>/`. Export a day or all days, or only the selected ones.
 - Photos are not in the .json backup — export them regularly. On iPhone, allow Location and Motion & Orientation when asked; without the compass the label says "Direction: n/a".
+
+## Curb ramp types
+- Each ramp shows its **plan (spec) type** with the CRD drawing for that type and its pay item (608.0105XX09).
+- **Check the type by photo:** take a photo of a ramp (📷 Photo + check type, or label any photo as a ramp). The app shows your photo next to the plan type drawing; tap **Matches** or **Different** and pick the type you see from the drawings of all types. The app does not read the type from the picture by itself – you confirm it.
+- **Approved type change** (fill in now or later): original type, approved type, reason, reason details, approved by, title (Chief Inspector / EIC / Engineer), date approved, approval reference. The approved type becomes the type for payment.
+- **Export:** Curb Ramps tab → **Export ramps (Excel / PDF)** – all ramps, replacement only, or type changes only. Excel has three tabs (Curb Ramps, Type Changes, Pay by Type); PDF is a printable report (Print → Save as PDF).
+- The desktop workbook's Curb Ramps tab has the same type-change columns (AD–AM) with drop-down lists.
