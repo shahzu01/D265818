@@ -39,8 +39,9 @@ NYSDOT Region 10 · Asphalt Pavement Resurfacing, NY 111 & NY 27A · Towns of Ba
 - Pay quantities: use the proposal as amended (A1/A2). See `SUMMARY.md §0` and the workbook's *Amendments* and *Plan Issues* tabs.
 
 ## Labelled photos
-Tap **📷 Photo** (bottom left, on every screen) or **Take photo of this item** inside an item.
-After the picture, the app lists what is nearest to you (by GPS): DS drainage structures, ramps, MH manholes, UH utility holes, signals, other utilities, or **Work zone (WZTC)** / **General**.
-Pick one and the photo is saved with a label burned into the bottom of the picture: item, location, station/offset, the direction the camera faced (phone compass), how far and which side you stood from the item, date/time and GPS.
-Photos stay on the phone. Use the **Photos** tab to save or share them (they are not in the .json backup).
-On iPhone, allow Location and Motion & Orientation when asked; without the compass the label says "Direction: n/a".
+- **Take:** tap **📷 Photo** (bottom left, every screen) or **Take photo** inside an item. **🖼 Add from gallery** lets you pick several photos at once; they all get the same item, each keeps its own time/GPS/direction.
+- **Label:** after the picture the app lists what is nearest (by GPS): DS, Ramp, MH, UH, Signal, other utilities, **Work zone (WZTC)** or **General**. The label is printed on the photo: item, location, station/offset, direction the camera faced, distance/side from the item, date/time, GPS.
+- **Storage:** the app keeps a compressed copy (about 1600 px) for viewing, plus the original photo for export.
+- **Delete:** the × on a photo inside an item, Delete on the Photos tab, or tick several and **Delete selected**.
+- **Export:** Photos tab → **Download ZIP file** (or **Save to a folder…** on a computer in Chrome/Edge). Photos are exported at full resolution with the label, high-quality JPEG, sorted into `D265818_Photos/<date>/<DS | Ramps | MH | UH | WZTC …>/`. Export a day or all days, or only the selected ones.
+- Photos are not in the .json backup — export them regularly. On iPhone, allow Location and Motion & Orientation when asked; without the compass the label says "Direction: n/a".

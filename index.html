@@ -430,8 +430,9 @@ async function exif(file){
 }
 // ---- image resize + burned-in label ----
 async function loadImg(file){ return new Promise((ok,no)=>{ const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); }); }
-function stamp(img, lines){
-  const M = 1600, s = Math.min(1, M / Math.max(img.naturalWidth, img.naturalHeight));
+function stamp(img, lines, full){
+  const W0 = img.naturalWidth, H0 = img.naturalHeight;
+  const s = full ? Math.min(1, Math.sqrt(16e6 / (W0*H0))) : Math.min(1, 1600 / Math.max(W0, H0));
   const w = Math.round(img.naturalWidth*s), h = Math.round(img.naturalHeight*s);
   const fs = Math.max(18, Math.round(w/34)), lh = Math.round(fs*1.32), pad = Math.round(fs*0.6);
   const c = document.createElement('canvas'); c.width = w; c.height = h + lines.length*lh + pad*2;
@@ -440,7 +441,7 @@ function stamp(img, lines){
   lines.forEach((t,i) => { g.font = (i===0?'bold ':'') + fs + 'px -apple-system,Segoe UI,Roboto,Arial,sans-serif'; g.fillStyle = i===0 ? '#ffffff' : '#dbe4f3';
     let s2 = t; while (g.measureText(s2).width > w - pad*2 && s2.length > 4) s2 = s2.slice(0,-2); if (s2 !== t) s2 = s2.slice(0,-1)+'…';
     g.fillText(s2, pad, h + pad + lh*(i+0.78)); });
-  return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.82));
+  return new Promise(ok => c.toBlob(b => { c.width = c.height = 0; ok(b); }, 'image/jpeg', full ? 0.95 : 0.8));
 }
 // ---- what a photo can be labelled as ----
 function ptype(x){ if (x.k==='D') return 'DS'; if (x.k==='R') return 'Ramp'; if (x.k==='S') return 'Signal';
@@ -448,20 +449,29 @@ function ptype(x){ if (x.k==='D') return 'DS'; if (x.k==='R') return 'Ramp'; if 
 function plabel(x){ if (x.k==='R') return `Ramp ${x.id} (${x.cor} corner)`; if (x.k==='S') return `Signal ${x.id} – ${x.name}`; if (x.k==='D') return `${lab(x)} – ${x.cat}`; return x.no ? `${x.no} – ${x.kind}` : `${x.kind} ${x.id}`; }
 const WZ = ['Lane closure setup','Advance warning signs','Flagging / alternating one-way','Arrow board / VMS','Drums / channelizing devices','Night lighting','Shift / detour','Deficiency found','Other'];
 const nowStr = d => { const z = n => String(n).padStart(2,'0'); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`; };
-const camIn = document.createElement('input'); camIn.type = 'file'; camIn.accept = 'image/*'; camIn.setAttribute('capture','environment'); camIn.style.display = 'none'; document.body.appendChild(camIn);
+const mkIn = cap => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; if (cap) i.setAttribute('capture','environment'); else i.multiple = true; i.style.display = 'none'; document.body.appendChild(i); return i; };
+const camIn = mkIn(true), galIn = mkIn(false);
 let CAM_FOR = null;
 function takePhoto(forItem){ CAM_FOR = forItem || null; startSensors(); camIn.value = ''; camIn.click(); }
-camIn.onchange = async () => {
-  const f = camIn.files[0]; if (!f) return;
-  const at = {fix: FIX, hdg: HDG, hsrc: HSRC, t: new Date()};
-  const ex = await exif(f);
-  if (ex.lat) at.fix = {lat:ex.lat, lon:ex.lon, acc:null, src:'photo'};
-  if (ex.hdg != null) { at.hdg = ex.hdg; at.hsrc = 'photo'; }
-  const img = await loadImg(f);
-  choose(img, at);
-};
-function choose(img, at){
-  const fix = at.fix, prev = img.src;
+function pickPhotos(forItem){ CAM_FOR = forItem || null; startSensors(); galIn.value = ''; galIn.click(); }
+const exDate = s => { const m = /(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s||''); return m ? new Date(+m[1], m[2]-1, +m[3], +m[4], +m[5], +m[6]) : null; };
+async function gotFiles(list, fromCam){
+  const files = [...list].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name)); if (!files.length) return;
+  const shots = [];
+  for (const f of files) {
+    const ex = await exif(f);
+    const at = {fix: FIX, hdg: fromCam ? HDG : null, hsrc: fromCam ? HSRC : '', t: fromCam ? new Date() : (exDate(ex.time) || new Date(f.lastModified || Date.now()))};
+    if (ex.lat) at.fix = {lat:ex.lat, lon:ex.lon, acc:null, src:'photo'}; else if (!fromCam) at.fix = null;
+    if (ex.hdg != null) { at.hdg = ex.hdg; at.hsrc = 'photo'; }
+    shots.push({f, at});
+  }
+  if (!fromCam && !shots[0].at.fix && FIX) shots[0].at.fixNow = FIX;
+  choose(shots);
+}
+camIn.onchange = () => gotFiles(camIn.files, true);
+galIn.onchange = () => gotFiles(galIn.files, false);
+async function choose(shots){
+  const at = shots[0].at, fix = at.fix || at.fixNow; let img; try { img = await loadImg(shots[0].f); } catch(e){ alert('This browser cannot open that photo format (e.g. HEIC on a computer). Try a JPEG.'); return; } const prev = img.src;
   const items = ALL.filter(x => x.lat && !x.junk);
   let tf = CAM_FOR ? 'one' : 'All', q = '';
   const near = () => { let a = items.filter(x => tf==='All' || ptype(x)===tf);
@@ -474,7 +484,7 @@ function choose(img, at){
   const draw = () => {
     const types = ['All','DS','Ramp','MH','UH','Signal','Other'];
     let h = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>What is this photo?</h3><button class="btn" id="pc">Cancel</button></div>
-      <div style="display:flex;gap:10px;margin:8px 0"><img src="${prev}" style="width:96px;height:96px;object-fit:cover;border-radius:10px"><div class="note">${esc(hd)}<br>${esc(gps)}<br>${esc(nowStr(at.t))}</div></div>`;
+      <div style="display:flex;gap:10px;margin:8px 0"><img src="${prev}" style="width:96px;height:96px;object-fit:cover;border-radius:10px"><div class="note">${shots.length>1 ? '<b>'+shots.length+' photos</b> – all get the same item; each keeps its own time/GPS/direction<br>' : ''}${esc(hd)}<br>${esc(gps)}<br>${esc(nowStr(at.t))}${at.fixNow ? '<br>(photo has no GPS – list uses where you are now)' : ''}</div></div>`;
     if (CAM_FOR) h += `<div class="card" data-k="${CAM_FOR.key}" style="border-color:var(--navy)"><div><div class="t">${esc(plabel(CAM_FOR))}</div><div class="m">Tap to label the photo with this item</div></div></div><button class="btn" id="pother">Pick something else…</button>`;
     else {
       h += `<div class="stbtns">${types.map(t=>`<button data-t="${t}" style="background:${t===tf?'#1f3864':'#8a94a3'}">${t}</button>`).join('')}<button data-t="WZTC" style="background:#ef7d22">Work zone (WZTC)</button><button data-t="GEN" style="background:#5b6573">General / other</button></div>
@@ -506,59 +516,137 @@ function choose(img, at){
     if (x) { key = x.key; l1 = plabel(x); loc = x.loc; l2 = `${locName(x.loc)} · Sta ${x.sta||''}${x.off ? ' · '+x.off : ''}`; tag = x.k==='R' ? 'Ramp_'+x.id : (lab(x)).replace(/\s+/g,'_'); }
     else if (sel.wz) { const w = sel.wz; loc = w.loc; key = 'WZTC:'+w.loc; l1 = `WZTC – ${w.what}${w.dir ? ' ('+w.dir+')' : ''}`; l2 = `${locName(w.loc)}${w.sta ? ' · near Sta '+w.sta : ''}`; tag = 'WZTC_Loc'+w.loc; }
     else { key = 'GEN'; l1 = 'General photo'; l2 = ''; tag = 'General'; }
-    let l3 = at.hdg != null ? `Looking ${card(at.hdg)} (${Math.round(at.hdg)}°)` : 'Direction: n/a';
-    if (x && fix && x.lat) { const d = ftBetween(x.lat,x.lon,fix.lat,fix.lon); if (d > 6) l3 += ` · taken ${Math.round(d)} ft ${card(brg(x.lat,x.lon,fix.lat,fix.lon))} of it`; }
-    const l4 = `${nowStr(at.t)} · ${fix ? fix.lat.toFixed(5)+', '+fix.lon.toFixed(5)+(fix.acc?' ±'+Math.round(fix.acc*3.28)+' ft':'') : 'no GPS'} · D265818`;
     const note = sel.wz && sel.wz.note ? sel.wz.note : '';
-    const lines = [l1, l2, l3, l4].filter(Boolean).concat(note ? ['Note: '+note] : []);
-    const blob = await stamp(img, lines);
-    const z = n => String(n).padStart(2,'0'), d = at.t;
-    const name = `${tag}_${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${at.hdg!=null?'_looking-'+card(at.hdg):''}.jpg`.replace(/[^A-Za-z0-9._-]/g,'-');
-    const rec0 = {id: Date.now()+'-'+Math.random().toString(36).slice(2,7), key, loc, ts: d.getTime(), name, lines, lat: fix&&fix.lat, lon: fix&&fix.lon, acc: fix&&fix.acc, hdg: at.hdg, hsrc: at.hsrc, blob};
-    try { await pPut(rec0); } catch(e){ alert('Could not save the photo on this device: ' + e); return; }
-    if (x) setRec(x, {ph: (rec(x).ph||0) + 1});
-    done(rec0);
+    panel.innerHTML = `<h3>Saving ${shots.length} photo(s)…</h3><p class="note" id="pprog"></p>`;
+    const saved = [], used = new Set();
+    for (let i = 0; i < shots.length; i++) {
+      const sh = shots[i], a = sh.at, fx = a.fix;
+      document.getElementById('pprog').textContent = `${i+1} of ${shots.length}`;
+      let l3 = a.hdg != null ? `Looking ${card(a.hdg)} (${Math.round(a.hdg)}°)` : 'Direction: n/a';
+      if (x && fx && x.lat) { const d = ftBetween(x.lat,x.lon,fx.lat,fx.lon); if (d > 6) l3 += ` · taken ${Math.round(d)} ft ${card(brg(x.lat,x.lon,fx.lat,fx.lon))} of it`; }
+      const l4 = `${nowStr(a.t)} · ${fx ? fx.lat.toFixed(5)+', '+fx.lon.toFixed(5)+(fx.acc?' ±'+Math.round(fx.acc*3.28)+' ft':'') : 'no GPS'} · D265818`;
+      const lines = [l1, l2, l3, l4].filter(Boolean).concat(note ? ['Note: '+note] : []);
+      let im; try { im = i === 0 ? img : await loadImg(sh.f); } catch(e){ alert('Could not open ' + sh.f.name + ' (format not supported by this browser).'); continue; }
+      const blob = await stamp(im, lines, false); URL.revokeObjectURL(im.src);
+      const z = n => String(n).padStart(2,'0'), d = a.t;
+      let name = `${tag}_${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${a.hdg!=null?'_looking-'+card(a.hdg):''}`.replace(/[^A-Za-z0-9._-]/g,'-');
+      let nm = name, k = 2; while (used.has(nm)) nm = name + '_' + (k++); used.add(nm);
+      const rec0 = {id: Date.now()+'-'+i+'-'+Math.random().toString(36).slice(2,7), key, loc, ts: d.getTime(), name: nm+'.jpg', lines, lat: fx&&fx.lat, lon: fx&&fx.lon, acc: fx&&fx.acc, hdg: a.hdg, hsrc: a.hsrc, blob, orig: sh.f, type: x ? ptype(x) : (sel.wz ? 'WZTC' : 'General')};
+      try { await pPut(rec0); } catch(e){ alert('Could not save the photo on this device (storage full?): ' + e); break; }
+      saved.push(rec0);
+    }
+    if (x && saved.length) setRec(x, {ph: (rec(x).ph||0) + saved.length});
+    if (saved.length) done(saved);
   };
-  const done = (o) => {
-    const u = URL.createObjectURL(o.blob);
-    panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>Photo saved</h3><button class="btn" id="pd">Done</button></div>
-      <img src="${u}" style="width:100%;border-radius:10px;margin:8px 0"><div class="note">${esc(o.name)}</div>
-      <div class="bar" style="margin-top:8px"><button class="btn pri" id="pagain">📷 Take another</button><button class="btn" id="pshare">Save / share</button></div>`;
+  const done = (L) => {
+    const o = L[0], u = URL.createObjectURL(o.blob), it = o.key && BYKEY[o.key];
+    panel.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center"><h3>${L.length} photo${L.length>1?'s':''} saved</h3><button class="btn" id="pd">Done</button></div>
+      <img src="${u}" style="width:100%;border-radius:10px;margin:8px 0"><div class="note">${L.map(z=>esc(z.name)).join('<br>')}</div>
+      <div class="bar" style="margin-top:8px"><button class="btn pri" id="pagain">📷 Take another${it?' of this item':''}</button><button class="btn" id="pgal">🖼 Add more from gallery</button><button class="btn" id="pundo" style="color:#d64545">Delete ${L.length>1?'these':'this'}</button></div>`;
     document.getElementById('pd').onclick = () => { sheet.classList.remove('on'); render(); };
-    document.getElementById('pagain').onclick = () => takePhoto(CAM_FOR);
-    document.getElementById('pshare').onclick = () => shareP([o]);
+    document.getElementById('pagain').onclick = () => takePhoto(it || null);
+    document.getElementById('pgal').onclick = () => pickPhotos(it || null);
+    document.getElementById('pundo').onclick = async () => { if (!confirm('Delete the photo(s) just saved?')) return; for (const z of L) await pDel(z.id); if (it) setRec(it, {ph: Math.max(0,(rec(it).ph||0)-L.length)}); sheet.classList.remove('on'); render(); };
   };
-  draw();
+  if (CAM_FOR) { tf = 'one'; } draw();
 }
 async function shareP(list){
   const files = list.map(o => new File([o.blob], o.name, {type:'image/jpeg'}));
   if (navigator.canShare && navigator.canShare({files})) { try { await navigator.share({files, title:'D265818 photos'}); return; } catch(e){ if (e.name==='AbortError') return; } }
   for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); await new Promise(r=>setTimeout(r,400)); a.remove(); }
 }
+
+// ---- full-resolution export (labels re-drawn on the original photo) ----
+const CRC = (() => { const t = new Uint32Array(256); for (let n=0;n<256;n++){ let c=n; for (let k=0;k<8;k++) c = c&1 ? 0xEDB88320^(c>>>1) : c>>>1; t[n]=c>>>0; } return t; })();
+function crc32(u){ let c = 0xFFFFFFFF; for (let i=0;i<u.length;i++) c = CRC[(c^u[i])&0xFF]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+function zipStore(entries){ // entries: [{path, data:Uint8Array, date:Date}] - stored, no compression (JPEGs are already compressed)
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+  for (const e of entries) {
+    const nm = enc.encode(e.path), d = e.date, crc = crc32(e.data), sz = e.data.length;
+    const dt = ((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1)) & 0xFFFF, dd = (((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate()) & 0xFFFF;
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0x0800,true); h.setUint16(8,0,true); h.setUint16(10,dt,true); h.setUint16(12,dd,true); h.setUint32(14,crc,true); h.setUint32(18,sz,true); h.setUint32(22,sz,true); h.setUint16(26,nm.length,true); h.setUint16(28,0,true);
+    parts.push(h.buffer, nm, e.data);
+    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0,0x02014b50,true); c.setUint16(4,20,true); c.setUint16(6,20,true); c.setUint16(8,0x0800,true); c.setUint16(10,0,true); c.setUint16(12,dt,true); c.setUint16(14,dd,true); c.setUint32(16,crc,true); c.setUint32(20,sz,true); c.setUint32(24,sz,true); c.setUint16(28,nm.length,true); c.setUint32(42,off,true);
+    cen.push(c.buffer, nm); off += 30 + nm.length + sz;
+  }
+  const cs = cen.reduce((a,b)=>a+(b.byteLength||b.length),0), end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0,0x06054b50,true); end.setUint16(8,entries.length,true); end.setUint16(10,entries.length,true); end.setUint32(12,cs,true); end.setUint32(16,off,true);
+  return new Blob(parts.concat(cen, [end.buffer]), {type:'application/zip'});
+}
+const TFOLD = {DS:'DS - Drainage structures', Ramp:'Ramps', MH:'MH - Manholes', UH:'UH - Utility holes', Signal:'Signals', Other:'Other utilities and signs', WZTC:'WZTC - Work zone', General:'General'};
+async function fullRes(o){ // labelled, full resolution JPEG of one photo
+  const src = o.orig || o.blob; let im;
+  try { im = await loadImg(src); } catch(e){ im = await loadImg(o.blob); }
+  const b = await stamp(im, o.lines, true); URL.revokeObjectURL(im.src); return b;
+}
+async function exportPhotos(list, label, mode){
+  if (!list.length) { alert('No photos to export.'); return; }
+  const box = document.createElement('div'); box.className = 'warn'; box.style.cssText = 'position:fixed;left:10px;right:10px;top:40%;z-index:3000;font-size:15px'; document.body.appendChild(box);
+  const path = o => { const d = nowStr(new Date(o.ts)).slice(0,10); return [d, TFOLD[o.type || 'General'] || 'General', o.name]; };
+  try {
+    if (mode === 'folder') {
+      const root = await window.showDirectoryPicker({mode:'readwrite'});
+      const top = await root.getDirectoryHandle('D265818_Photos', {create:true});
+      for (let i=0;i<list.length;i++) { box.textContent = `Saving full-resolution photo ${i+1} of ${list.length}…`;
+        const [d, t, n] = path(list[i]); const dir = await (await top.getDirectoryHandle(d, {create:true})).getDirectoryHandle(t, {create:true});
+        const fh = await dir.getFileHandle(n, {create:true}), w = await fh.createWritable(); await w.write(await fullRes(list[i])); await w.close(); }
+      alert(`Saved ${list.length} photo(s) to the folder D265818_Photos, sorted by date and type.`);
+    } else {
+      const ents = [];
+      for (let i=0;i<list.length;i++) { box.textContent = `Preparing full-resolution photo ${i+1} of ${list.length}…`;
+        const b = await fullRes(list[i]); ents.push({path: 'D265818_Photos/' + path(list[i]).join('/'), data: new Uint8Array(await b.arrayBuffer()), date: new Date(list[i].ts)}); }
+      box.textContent = 'Building ZIP file…';
+      const z = zipStore(ents), name = `D265818_Photos_${label}.zip`, f = new File([z], name, {type:'application/zip'});
+      if (mode === 'share' && navigator.canShare && navigator.canShare({files:[f]})) { try { await navigator.share({files:[f], title:name}); } catch(e){} }
+      else { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); }, 4000); }
+    }
+  } catch(e){ if (e.name !== 'AbortError') alert('Export stopped: ' + e.message + '. Try exporting one day at a time.'); }
+  box.remove();
+}
 async function photosView(){
   main.innerHTML = '<p class="note">Loading photos…</p>';
   let all = []; try { all = await pAll(); } catch(e){ main.innerHTML = '<div class="warn">This browser cannot store photos.</div>'; return; }
   const days = [...new Set(all.map(o => nowStr(new Date(o.ts)).slice(0,10)))];
-  const d = window.__phd || days[0] || '';
-  const sel = all.filter(o => nowStr(new Date(o.ts)).startsWith(d));
-  let h = `<div class="bar"><button class="btn pri" id="ptake">📷 Take photo</button><select id="pday">${days.map(x=>`<option ${x===d?'selected':''}>${x}</option>`).join('') || '<option>No photos yet</option>'}</select><button class="btn" id="pexp">Save / share this day (${sel.length})</button></div>
-    <p class="note">${all.length} photo(s) stored on this device. Each one is labelled on the picture itself (item, location, station, direction, date/time, GPS). Save them to your phone or share them regularly: they are not in the .json backup.</p>`;
-  h += `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">` + sel.map(o => `<div class="iss" style="padding:6px"><img data-id="${o.id}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px"><div style="font-size:12px;font-weight:700">${esc(o.lines[0])}</div><div class="note">${esc(nowStr(new Date(o.ts)).slice(11))}</div><div class="bar" style="margin:4px 0 0"><button class="btn" data-sh="${o.id}" style="padding:5px 8px">Share</button><button class="btn" data-del="${o.id}" style="padding:5px 8px;color:#d64545">Delete</button></div></div>`).join('') + `</div>`;
+  const d = window.__phd || days[0] || 'ALL';
+  const sel = d === 'ALL' ? all : all.filter(o => nowStr(new Date(o.ts)).startsWith(d));
+  const canFolder = 'showDirectoryPicker' in window;
+  let h = `<div class="bar"><button class="btn pri" id="ptake">📷 Take photo</button><button class="btn" id="pgal">🖼 Add from gallery (multiple)</button></div>
+    <div class="bar"><select id="pday"><option value="ALL" ${d==='ALL'?'selected':''}>All days (${all.length})</option>${days.map(x=>`<option ${x===d?'selected':''}>${x}</option>`).join('')}</select></div>
+    <div class="iss"><b>Export ${sel.length} labelled photo(s) at full resolution</b>
+      <p class="note">Each photo is rebuilt from the original picture with its label, saved as high-quality JPEG, in folders by date and type (DS, Ramps, MH, UH, WZTC…).</p>
+      <div class="bar"><button class="btn pri" id="pzip">Download ZIP file</button>${canFolder ? '<button class="btn" id="pfold">Save to a folder…</button>' : ''}${navigator.canShare ? '<button class="btn" id="pshz">Share ZIP…</button>' : ''}</div></div>
+    <div class="bar"><button class="btn" id="psall">Select all</button><button class="btn" id="psnone">Select none</button><button class="btn" id="pdelsel" style="color:#d64545">Delete selected</button><button class="btn" id="pexpsel">Export selected</button></div>
+    <p class="note">${all.length} photo(s) on this device. They are not in the .json backup, so export them regularly.</p>`;
+  h += `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">` + sel.map(o => `<div class="iss" style="padding:6px;position:relative"><input type="checkbox" data-ck="${o.id}" style="position:absolute;top:10px;left:10px;width:22px;height:22px"><img data-id="${o.id}" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px"><div style="font-size:12px;font-weight:700">${esc(o.lines[0])}</div><div class="note">${esc(nowStr(new Date(o.ts)))}</div><div class="bar" style="margin:4px 0 0"><button class="btn" data-sh="${o.id}" style="padding:5px 8px">Share</button><button class="btn" data-del="${o.id}" style="padding:5px 8px;color:#d64545">Delete</button></div></div>`).join('') + `</div>`;
   main.innerHTML = h;
-  sel.forEach(o => { const im = main.querySelector(`img[data-id="${o.id}"]`); if (im) im.src = URL.createObjectURL(o.blob); });
+  sel.forEach(o => { const im = main.querySelector(`img[data-id="${o.id}"]`); if (im) { im.src = URL.createObjectURL(o.blob); im.onclick = () => { const w = window.open(); if (w) w.document.write(`<title>${esc(o.name)}</title><img src="${im.src}" style="max-width:100%">`); }; } });
+  const picked = () => [...main.querySelectorAll('[data-ck]:checked')].map(c => c.dataset.ck);
+  const tagOf = () => d === 'ALL' ? 'all_' + today() : d;
   document.getElementById('ptake').onclick = () => takePhoto();
+  document.getElementById('pgal').onclick = () => pickPhotos();
   document.getElementById('pday').onchange = e => { window.__phd = e.target.value; photosView(); };
-  document.getElementById('pexp').onclick = () => shareP(sel);
+  document.getElementById('pzip').onclick = () => exportPhotos(sel, tagOf(), 'zip');
+  const pf = document.getElementById('pfold'); if (pf) pf.onclick = () => exportPhotos(sel, tagOf(), 'folder');
+  const ps = document.getElementById('pshz'); if (ps) ps.onclick = () => exportPhotos(sel, tagOf(), 'share');
+  document.getElementById('psall').onclick = () => main.querySelectorAll('[data-ck]').forEach(c => c.checked = true);
+  document.getElementById('psnone').onclick = () => main.querySelectorAll('[data-ck]').forEach(c => c.checked = false);
+  document.getElementById('pexpsel').onclick = () => { const p = picked(); if (!p.length) return alert('Select photos first (tick the boxes).'); exportPhotos(sel.filter(o => p.includes(o.id)), tagOf() + '_selected', 'zip'); };
+  document.getElementById('pdelsel').onclick = async () => { const p = picked(); if (!p.length) return alert('Select photos first (tick the boxes).');
+    if (!confirm(`Delete ${p.length} photo(s) from this device? This cannot be undone. Export them first if you need them.`)) return; await delPhotos(all.filter(o => p.includes(o.id))); photosView(); };
   main.querySelectorAll('[data-sh]').forEach(b => b.onclick = () => shareP(sel.filter(o=>o.id===b.dataset.sh)));
-  main.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (!confirm('Delete this photo from this device? This cannot be undone.')) return; await pDel(b.dataset.del); photosView(); });
+  main.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (!confirm('Delete this photo from this device? This cannot be undone.')) return; await delPhotos(all.filter(o=>o.id===b.dataset.del)); photosView(); });
 }
+async function delPhotos(L){ for (const o of L) { await pDel(o.id); const it = o.key && BYKEY[o.key]; if (it) setRec(it, {ph: Math.max(0, (rec(it).ph||0) - 1)}); } }
 async function itemPhotos(x){
   const box = document.getElementById('iph'); if (!box) return;
   let l = []; try { l = await pFor(x.key); } catch(e){}
-  box.innerHTML = `<b>Photos (${l.length})</b> <button class="btn" id="iptake" style="padding:5px 10px">📷 Take photo of this item</button>
-    <div style="display:flex;gap:6px;overflow-x:auto;margin-top:6px">${l.map(o=>`<img data-id="${o.id}" style="height:90px;border-radius:8px">`).join('')}</div>`;
+  box.innerHTML = `<b>Photos (${l.length})</b><div class="bar" style="margin-top:6px"><button class="btn" id="iptake" style="padding:6px 10px">📷 Take photo</button><button class="btn" id="ipgal" style="padding:6px 10px">🖼 Add from gallery</button>${l.length ? '<button class="btn" id="ipexp" style="padding:6px 10px">Export full-res</button>' : ''}</div>
+    <div style="display:flex;gap:8px;overflow-x:auto;margin-top:6px">${l.map(o=>`<div style="position:relative;flex:0 0 auto"><img data-id="${o.id}" style="height:96px;border-radius:8px;display:block"><button data-del="${o.id}" title="Delete" style="position:absolute;top:4px;right:4px;border:0;border-radius:12px;background:rgba(214,69,69,.92);color:#fff;font-weight:700;width:26px;height:26px">×</button></div>`).join('')}</div>`;
   l.forEach(o => { const im = box.querySelector(`img[data-id="${o.id}"]`); im.src = URL.createObjectURL(o.blob); im.onclick = () => shareP([o]); });
+  box.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => { if (!confirm('Delete this photo? This cannot be undone.')) return; await delPhotos(l.filter(o=>o.id===b.dataset.del)); itemPhotos(x); });
   document.getElementById('iptake').onclick = () => takePhoto(x);
+  document.getElementById('ipgal').onclick = () => pickPhotos(x);
+  const ie = document.getElementById('ipexp'); if (ie) ie.onclick = () => exportPhotos(l, lab(x).replace(/\s+/g,'_'), 'zip');
 }
 document.getElementById('camBtn').onclick = () => takePhoto();
 
