@@ -75,6 +75,7 @@ body.printing #printArea{display:block;background:#fff;padding:0 10px 30px;font-
 #printArea table{width:100%;border-collapse:collapse;margin-bottom:8px}#printArea th,#printArea td{border:1px solid #999;padding:3px 4px;text-align:left;vertical-align:top}
 #printArea th{background:#1f3864;color:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}#printArea table.sm{font-size:9.5px}
 @media print{@page{size:landscape;margin:10mm}.noprint{display:none!important}#printArea tr{page-break-inside:avoid}}
+.side{display:inline-block;color:#fff;font-weight:700;font-size:12px;line-height:1;padding:4px 8px;border-radius:10px;margin:2px 0 0 6px;vertical-align:middle;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -212,7 +213,7 @@ function list(arr, name){
   h += `<div class="count">${a.length} of ${arr.length} shown${here?' · sorted by distance from you':''}${here?` · <a href="#" id="clrnear">clear</a>`:''}</div>`;
   const show = a.slice(0, 300);
   h += show.map(x => { const s = st(x), d = dist(x);
-    return `<div class="card" data-k="${x.key}"><div class="dot" style="background:${CATC[x.cat]||'#999'}"></div><div><div class="t">${esc(title(x))}</div><div class="m">${esc(subtitle(x))}</div><div class="m">${esc(locName(x.loc))} · ${esc(x.cat)}</div></div>
+    return `<div class="card" data-k="${x.key}"><div class="dot" style="background:${CATC[x.cat]||'#999'}"></div><div><div class="t">${esc(title(x))}${sideBadge(x)}</div><div class="m">${esc(subtitle(x))}</div><div class="m">${esc(locName(x.loc))} · ${esc(x.cat)}</div></div>
       <div class="r"><span class="pill s-${s}">${STAT.find(z=>z[0]===s)[1]}</span>${d!=null?`<div class="m">${d<1000?Math.round(d)+' ft':(d/5280).toFixed(1)+' mi'}</div>`:''}</div></div>`; }).join('');
   if (a.length > 300) h += `<div class="count">Showing first 300. Narrow the filters to see the rest.</div>`;
   main.innerHTML = h;
@@ -272,18 +273,43 @@ function addItem(k){
     sheet.classList.remove('on'); openItem(item);
   };
 }
+
+// ---- side of the road / direction badge (matches the map colours: WB/SB red, EB/NB blue, median green) ----
+function sideOf(x){
+  const L = x.loc, med = t => ({t: t || 'Median', c: '#15803d'});
+  const S = {3: {LT: ['WB · North side', '#c62828'], RT: ['EB · South side', '#1f5fd6']},
+             1: {LT: ['SB · West side', '#c62828'], RT: ['NB · East side', '#1f5fd6']},
+             2: {LT: ['SB · West side', '#c62828'], RT: ['NB · East side', '#1f5fd6']}};
+  if (L === 4 || L === 6) return {t: 'South service road', c: '#6b7280'};
+  if (L === 5) return {t: 'North service road', c: '#6b7280'};
+  if (x.k === 'R') {
+    const c = (x.cor || '').toUpperCase().replace(/\d/g, '').trim();
+    if (c.includes('MEDIAN')) return med(c[0] === 'W' ? (L === 3 ? 'Median · west end' : 'Median · west side') : c[0] === 'E' ? (L === 3 ? 'Median · east end' : 'Median · east side') : 'Median');
+    let sd = null;
+    if (L === 3) sd = c[0] === 'N' ? 'LT' : c[0] === 'S' ? 'RT' : null;
+    else if (L === 1 || L === 2) sd = c.includes('W') ? 'LT' : c.includes('E') ? 'RT' : null;
+    // corner shown only as N or S in the ramp table: side taken from the ramp's plan coordinates
+    if (!sd) sd = ({'1-5': 'LT', '1-9': 'RT', '2-30': 'RT', '2-125': 'LT', '2-141': 'RT', '2-130A': 'LT'})[x.id] || null;
+    return sd && S[L] ? {t: S[L][sd][0], c: S[L][sd][1]} : null;
+  }
+  const m = /(\d+(?:\.\d+)?)\s*'?\s*\(?\s*(LT|RT)/.exec(x.off || '');
+  if (!m || !S[L]) return null;
+  if (+m[1] <= 6) return med();
+  return {t: S[L][m[2]][0], c: S[L][m[2]][1]};
+}
+const sideBadge = x => { const v = sideOf(x); return v ? `<span class="side" style="background:${v.c}">${esc(v.t)}</span>` : ''; };
 function openItem(x){
   const r = rec(x), s = st(x);
   let info;
-  if (x.k==='D') info = kv([['Location',locName(x.loc)],['Station',x.sta],['Offset',x.off],['Category',x.cat],['Work',x.work],
+  if (x.k==='D') info = kv([['Location',locName(x.loc)],['Side of road',(sideOf(x)||{}).t||''],['Station',x.sta],['Offset',x.off],['Category',x.cat],['Work',x.work],
      ['Items',Object.entries(x.q).map(([i,v])=>`${i} × ${v} — ${P.itemdesc[i]||''}`).join('<br>'),1],['Plan note',x.note],['Omitted reference',x.omref||''],['Table sheet',x.tsh],['Plan sheet(s)',x.psh],['Check',x.flags||'']]);
-  else if (x.k==='R') info = kv([['Location',locName(x.loc)],['Intersection',x.rd],['Station',x.sta],['Corner',x.cor],['Facing',x.fac],['Ramp type',x.type],
+  else if (x.k==='R') info = kv([['Location',locName(x.loc)],['Side of road',(sideOf(x)||{}).t||''],['Intersection',x.rd],['Station',x.sta],['Corner',x.cor],['Facing',x.fac],['Ramp type',x.type],
      ['RT / LF option',x.rt+' / '+x.lf],['DWS option',x.dws],['Back treatment',x.back],['NSF',x.nsf],['Plan note',x.note],['Category',x.cat],['Table sheet',x.tsh],['Plan sheet(s)',x.psh],['Position',x.src],['Data flags',x.flags]]);
   else if (x.k==='S') info = kv([['Drawing',x.tsh],['Location',locName(x.loc)],['Work',x.work],['Items',x.items],['Approx. station',x.sta]]);
   else info = kv([['Type',x.kind],['Performed by',x.by||''],['Payment',x.pay||''],['Location',locName(x.loc)],['Station',x.sta],['Offset',x.off],['Details',x.desc],['Reference',x.ref||''],['Table sheet',x.tsh]]);
   const nav = x.lat ? `<a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${x.lat},${x.lon}">Navigate</a> <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${x.lat},${x.lon}">Map</a>` : '';
   const cl = chkFor(x), done = r.chk || {};
-  let h = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h3>${esc(title(x))}</h3><div class="note">${esc(x.cat)}</div></div><button class="btn" id="xclose">Close</button></div>`;
+  let h = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h3>${esc(title(x))}</h3>${sideBadge(x) ? `<div style="margin:2px 0 4px">${sideBadge(x).replace("margin:2px 0 0 6px","")}</div>` : ""}<div class="note">${esc(x.cat)}</div></div><button class="btn" id="xclose">Close</button></div>`;
   h += info + `<div>${nav}</div>`;
   h += `<div class="sec"><b>Status</b><div class="stbtns">${STAT.map(z=>`<button data-s="${z[0]}" class="${s===z[0]?'on':''}" style="background:${STC[z[0]]}">${z[1]}</button>`).join('')}</div>
     <div class="f"><div><label>Date inspected</label><input type="date" id="d1" value="${r.d1||''}"></div><div><label>Date completed</label><input type="date" id="d2" value="${r.d2||''}"></div></div></div>`;
@@ -508,11 +534,11 @@ async function choose(shots){
       <div style="display:flex;gap:10px;margin:8px 0"><img src="${prev}" style="width:96px;height:96px;object-fit:cover;border-radius:10px"><div class="note">${shots.length>1 ? '<b>'+shots.length+' photos</b> – all get the same item; each keeps its own time/GPS/direction<br>' : ''}${esc(hd)}<br>${esc(gps)}<br>${esc(nowStr(at.t))}${at.fixNow ? '<br>(photo has no GPS – list uses where you are now)' : ''}</div></div>
       <label class="note" for="pdesc"><b>Description</b> (optional – printed on the photo)</label>
       <textarea id="pdesc" style="min-height:54px;width:100%;margin:2px 0 8px" placeholder="e.g. Grate cracked, ponding at curb – EIC notified">${esc(pdesc)}</textarea>`;
-    if (CAM_FOR) h += `<div class="card" data-k="${CAM_FOR.key}" style="border-color:var(--navy)"><div><div class="t">${esc(plabel(CAM_FOR))}</div><div class="m">Tap to label the photo with this item</div></div></div><button class="btn" id="pother">Pick something else…</button>`;
+    if (CAM_FOR) h += `<div class="card" data-k="${CAM_FOR.key}" style="border-color:var(--navy)"><div><div class="t">${esc(plabel(CAM_FOR))}${sideBadge(CAM_FOR)}</div><div class="m">Tap to label the photo with this item</div></div></div><button class="btn" id="pother">Pick something else…</button>`;
     else {
       h += `<div class="stbtns">${types.map(t=>`<button data-t="${t}" style="background:${t===tf?'#1f3864':'#8a94a3'}">${t}</button>`).join('')}<button data-t="WZTC" style="background:#ef7d22">Work zone (WZTC)</button><button data-t="GEN" style="background:#5b6573">General / other</button></div>
         <div class="bar"><input id="pq" placeholder="Or search: DS 3-145, MH 3-16, Ramp 2-61, street…" value="${esc(q)}"></div>`;
-      h += near().map(([x,d]) => `<div class="card" data-k="${x.key}"><div class="dot" style="background:${CATC[x.cat]||'#999'}"></div><div><div class="t">${esc(plabel(x))}</div><div class="m">${esc(locName(x.loc))} · Sta ${esc(x.sta)} ${esc(x.off||'')}</div></div><div class="r">${d!=null && d<1e8 ? Math.round(d)+' ft' : ''}</div></div>`).join('') || '<p class="note">Nothing found. Try another type or search.</p>';
+      h += near().map(([x,d]) => `<div class="card" data-k="${x.key}"><div class="dot" style="background:${CATC[x.cat]||'#999'}"></div><div><div class="t">${esc(plabel(x))}${sideBadge(x)}</div><div class="m">${esc(locName(x.loc))} · Sta ${esc(x.sta)} ${esc(x.off||'')}</div></div><div class="r">${d!=null && d<1e8 ? Math.round(d)+' ft' : ''}</div></div>`).join('') || '<p class="note">Nothing found. Try another type or search.</p>';
     }
     panel.innerHTML = h; sheet.classList.add('on'); panel.scrollTop = 0;
     document.getElementById('pdesc').oninput = e => { pdesc = e.target.value; };
@@ -537,7 +563,7 @@ async function choose(shots){
   };
   const fin = async (sel) => {
     let key, l1, l2, tag, x = sel.x, loc;
-    if (x) { key = x.key; l1 = plabel(x); loc = x.loc; l2 = `${locName(x.loc)} · Sta ${x.sta||''}${x.off ? ' · '+x.off : ''}`; tag = x.k==='R' ? 'Ramp_'+x.id : (lab(x)).replace(/\s+/g,'_'); }
+    if (x) { key = x.key; l1 = plabel(x); loc = x.loc; l2 = `${locName(x.loc)} · Sta ${x.sta||''}${x.off ? ' · '+x.off : ''}${sideOf(x) ? ' · '+sideOf(x).t : ''}`; tag = x.k==='R' ? 'Ramp_'+x.id : (lab(x)).replace(/\s+/g,'_'); }
     else if (sel.wz) { const w = sel.wz; loc = w.loc; key = 'WZTC:'+w.loc; l1 = `WZTC – ${w.what}${w.dir ? ' ('+w.dir+')' : ''}`; l2 = `${locName(w.loc)}${w.sta ? ' · near Sta '+w.sta : ''}`; tag = 'WZTC_Loc'+w.loc; }
     else { key = 'GEN'; l1 = 'General photo'; l2 = ''; tag = 'General'; }
     const note = ((sel.wz && sel.wz.note) ? sel.wz.note : pdesc).trim().replace(/\s+/g, ' ');
