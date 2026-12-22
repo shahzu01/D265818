@@ -393,10 +393,14 @@ const PDB = 'd265818_photos';
 function pdb(){ return new Promise((ok, no) => { const r = indexedDB.open(PDB, 1);
   r.onupgradeneeded = () => { const s = r.result.createObjectStore('p', {keyPath:'id'}); s.createIndex('key','key'); s.createIndex('ts','ts'); };
   r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); }
-async function pPut(o){ const db = await pdb(); return new Promise((ok,no)=>{ const t = db.transaction('p','readwrite'); t.objectStore('p').put(o); t.oncomplete = ok; t.onerror = () => no(t.error); }); }
+async function toBuf(b){ if (!b) return null; if (b.buf) return b; return {buf: await b.arrayBuffer(), type: b.type || 'image/jpeg'}; }
+const fromBuf = v => (v && v.buf) ? new Blob([v.buf], {type: v.type || 'image/jpeg'}) : v;
+const hyd = o => { if (o) { o.blob = fromBuf(o.blob); o.orig = fromBuf(o.orig); } return o; };
+async function pPut(o0){ const o = Object.assign({}, o0, {blob: await toBuf(o0.blob), orig: await toBuf(o0.orig)});
+  const db = await pdb(); return new Promise((ok,no)=>{ const t = db.transaction('p','readwrite'); t.objectStore('p').put(o); t.oncomplete = ok; t.onerror = () => no(t.error); t.onabort = () => no(t.error || new Error('save aborted')); }); }
 async function pDel(id){ const db = await pdb(); return new Promise(ok=>{ const t = db.transaction('p','readwrite'); t.objectStore('p').delete(id); t.oncomplete = ok; }); }
-async function pAll(){ const db = await pdb(); return new Promise(ok=>{ const q = db.transaction('p').objectStore('p').getAll(); q.onsuccess = () => ok(q.result.sort((a,b)=>b.ts-a.ts)); }); }
-async function pFor(key){ const db = await pdb(); return new Promise(ok=>{ const q = db.transaction('p').objectStore('p').index('key').getAll(key); q.onsuccess = () => ok(q.result.sort((a,b)=>b.ts-a.ts)); }); }
+async function pAll(){ const db = await pdb(); return new Promise(ok=>{ const q = db.transaction('p').objectStore('p').getAll(); q.onsuccess = () => ok(q.result.map(hyd).sort((a,b)=>b.ts-a.ts)); }); }
+async function pFor(key){ const db = await pdb(); return new Promise(ok=>{ const q = db.transaction('p').objectStore('p').index('key').getAll(key); q.onsuccess = () => ok(q.result.map(hyd).sort((a,b)=>b.ts-a.ts)); }); }
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch(e){}
 
 // ---- live GPS + compass while the camera is open ----
@@ -407,8 +411,10 @@ function startSensors(){
     if (typeof e.webkitCompassHeading === 'number' && !isNaN(e.webkitCompassHeading)) { HDG = e.webkitCompassHeading; HSRC = 'compass'; }
     else if (e.absolute && e.alpha != null) { HDG = (360 - e.alpha) % 360; HSRC = 'compass'; } };
   if (!startSensors.o) { startSensors.o = 1; window.addEventListener('deviceorientationabsolute', on, true); window.addEventListener('deviceorientation', on, true); }
-  try { if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') DeviceOrientationEvent.requestPermission().catch(()=>{}); } catch(e){}
 }
+function askCompass(){ try { if (!askCompass.done && window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') { askCompass.done = 1; DeviceOrientationEvent.requestPermission().catch(()=>{ askCompass.done = 0; }); } } catch(e){} }
+startSensors();
+document.addEventListener('click', e => { if (!e.target.closest('#camBtn,#ptake,#iptake,#rtcam,#pagain,#pgal,#ipgal')) askCompass(); }, true);
 const DIR16 = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'];
 const DIRW = {N:'north',S:'south',E:'east',W:'west'};
 const card = h => DIR16[Math.round(((h % 360) + 360) % 360 / 22.5) % 16];
@@ -445,7 +451,7 @@ async function exif(file){
 async function loadImg(file){ return new Promise((ok,no)=>{ const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); }); }
 function stamp(img, lines, full){
   const W0 = img.naturalWidth, H0 = img.naturalHeight;
-  const s = full ? Math.min(1, Math.sqrt(16e6 / (W0*H0))) : Math.min(1, 1600 / Math.max(W0, H0));
+  const s = full ? Math.min(1, Math.sqrt(12e6 / (W0*H0))) : Math.min(1, 1600 / Math.max(W0, H0));
   const w = Math.round(img.naturalWidth*s), h = Math.round(img.naturalHeight*s);
   const fs = Math.max(18, Math.round(w/34)), lh = Math.round(fs*1.32), pad = Math.round(fs*0.6);
   const c = document.createElement('canvas'); c.width = w; c.height = h + lines.length*lh + pad*2;
@@ -465,14 +471,15 @@ const nowStr = d => { const z = n => String(n).padStart(2,'0'); return `${d.getF
 const mkIn = cap => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; if (cap) i.setAttribute('capture','environment'); else i.multiple = true; i.style.display = 'none'; document.body.appendChild(i); return i; };
 const camIn = mkIn(true), galIn = mkIn(false);
 let CAM_FOR = null;
-function takePhoto(forItem){ CAM_FOR = forItem || null; startSensors(); camIn.value = ''; camIn.click(); }
-function pickPhotos(forItem){ CAM_FOR = forItem || null; startSensors(); galIn.value = ''; galIn.click(); }
+function takePhoto(forItem){ CAM_FOR = forItem || null; camIn.value = ''; camIn.click(); startSensors(); }   // camera first: iPhone allows one prompt per tap
+function pickPhotos(forItem){ CAM_FOR = forItem || null; galIn.value = ''; galIn.click(); startSensors(); }
 const exDate = s => { const m = /(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(s||''); return m ? new Date(+m[1], m[2]-1, +m[3], +m[4], +m[5], +m[6]) : null; };
 async function gotFiles(list, fromCam){
   const files = [...list].filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(f.name)); if (!files.length) return;
   const shots = [];
-  for (const f of files) {
-    const ex = await exif(f);
+  for (const f0 of files) {
+    let f = f0; try { f = new File([await f0.arrayBuffer()], f0.name || 'photo.jpg', {type: f0.type || 'image/jpeg', lastModified: f0.lastModified || Date.now()}); } catch(e){}
+    let ex = {}; try { ex = (await exif(f)) || {}; } catch(e){ ex = {}; }
     const at = {fix: FIX, hdg: fromCam ? HDG : null, hsrc: fromCam ? HSRC : '', t: fromCam ? new Date() : (exDate(ex.time) || new Date(f.lastModified || Date.now()))};
     if (ex.lat) at.fix = {lat:ex.lat, lon:ex.lon, acc:null, src:'photo'}; else if (!fromCam) at.fix = null;
     if (ex.hdg != null) { at.hdg = ex.hdg; at.hsrc = 'photo'; }
@@ -481,8 +488,9 @@ async function gotFiles(list, fromCam){
   if (!fromCam && !shots[0].at.fix && FIX) shots[0].at.fixNow = FIX;
   choose(shots);
 }
-camIn.onchange = () => gotFiles(camIn.files, true);
-galIn.onchange = () => gotFiles(galIn.files, false);
+const safeGot = (l, c) => gotFiles(l, c).catch(e => alert('Photo problem: ' + (e && e.message || e) + '\nTry again, or send this message to the app author.'));
+camIn.onchange = () => safeGot(camIn.files, true);
+galIn.onchange = () => safeGot(galIn.files, false);
 async function choose(shots){
   const at = shots[0].at, fix = at.fix || at.fixNow; let img; try { img = await loadImg(shots[0].f); } catch(e){ alert('This browser cannot open that photo format (e.g. HEIC on a computer). Try a JPEG.'); return; } const prev = img.src;
   const items = ALL.filter(x => x.lat && !x.junk);
@@ -541,11 +549,12 @@ async function choose(shots){
       const lines = [l1, l2, l3, l4].filter(Boolean).concat(note ? ['Note: '+note] : []);
       let im; try { im = i === 0 ? img : await loadImg(sh.f); } catch(e){ alert('Could not open ' + sh.f.name + ' (format not supported by this browser).'); continue; }
       const blob = await stamp(im, lines, false); URL.revokeObjectURL(im.src);
+      if (!blob) { alert('This phone could not process the photo (out of memory). Close other apps and try again.'); continue; }
       const z = n => String(n).padStart(2,'0'), d = a.t;
       let name = `${tag}_${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}${a.hdg!=null?'_looking-'+card(a.hdg):''}`.replace(/[^A-Za-z0-9._-]/g,'-');
       let nm = name, k = 2; while (used.has(nm)) nm = name + '_' + (k++); used.add(nm);
       const rec0 = {id: Date.now()+'-'+i+'-'+Math.random().toString(36).slice(2,7), key, loc, ts: d.getTime(), name: nm+'.jpg', lines, lat: fx&&fx.lat, lon: fx&&fx.lon, acc: fx&&fx.acc, hdg: a.hdg, hsrc: a.hsrc, blob, orig: sh.f, type: x ? ptype(x) : (sel.wz ? 'WZTC' : 'General')};
-      try { await pPut(rec0); } catch(e){ alert('Could not save the photo on this device (storage full?): ' + e); break; }
+      try { await pPut(rec0); } catch(e){ alert('Could not save the photo on this device: ' + (e && e.message || e) + '\n(If you are in a Private tab, open the app in a normal Safari tab.)'); break; }
       saved.push(rec0);
     }
     if (x && saved.length) setRec(x, {ph: (rec(x).ph||0) + saved.length});
